@@ -60,6 +60,7 @@ interface Primitives {
   IconPinFillRegular?: React.ComponentType<{ size?: number }>;
   IconArchiveOutlineRegular?: React.ComponentType<{ size?: number }>;
   IconUnarchiveOutlineRegular?: React.ComponentType<{ size?: number }>;
+  IconTrashOutlineRegular?: React.ComponentType<{ size?: number }>;
   StateDot: React.ComponentType<{ state: SessionState; size?: number }>;
 }
 
@@ -77,6 +78,7 @@ interface ChipProps extends SessionActions {
   useSessionAccess?: (sessionId: string, action: string) => boolean;
   openSession: (sessionId: string) => void;
   newSession: (workspaceId: string) => void;
+  deleteSession: (sessionId: string) => Promise<unknown>;
   t: Translate;
 }
 
@@ -88,6 +90,7 @@ interface SlotDeclaration {
   inject: () => SessionActions & {
     openSession: (sessionId: string) => void;
     newSession: (workspaceId: string) => void;
+    deleteSession: (sessionId: string) => Promise<unknown>;
   };
 }
 
@@ -141,9 +144,11 @@ loader.load({
     const IconPinFill = primitives.IconPinFillRegular;
     const IconArchiveOutline = primitives.IconArchiveOutlineRegular;
     const IconUnarchiveOutline = primitives.IconUnarchiveOutlineRegular;
+    const IconTrashOutline = primitives.IconTrashOutlineRegular;
     const StateDot = primitives.StateDot;
 
     const NS = "titlebar-workspace";
+    const DELETE_API = "/dsh-titlebar-workspace/delete-archived";
     const SLOT = "shell.overlay";
     const CELL_ID = "titlebar-workspace";
     const CSS_ID = "dsh-titlebar-workspace";
@@ -164,6 +169,11 @@ loader.load({
       "action.unpin": "取消置顶",
       "action.archive": "归档",
       "action.unarchive": "取消归档",
+      "action.delete": "删除",
+      "menu.deleteTitle": "删除已归档会话？",
+      "menu.deleteDesc": "「{name}」的会话日志将被永久删除，无法恢复。",
+      "menu.deleteConfirm": "永久删除",
+      "menu.deleteCancel": "取消",
       "menu.current": "当前工作区",
       "session.new": "新对话",
       "session.untitled": "未命名对话",
@@ -187,6 +197,11 @@ loader.load({
       "action.unpin": "Unpin",
       "action.archive": "Archive",
       "action.unarchive": "Unarchive",
+      "action.delete": "Delete",
+      "menu.deleteTitle": "Delete archived conversation?",
+      "menu.deleteDesc": "The session log for \"{name}\" will be permanently deleted. This cannot be undone.",
+      "menu.deleteConfirm": "Delete permanently",
+      "menu.deleteCancel": "Cancel",
       "menu.current": "Current workspace",
       "session.new": "New conversation",
       "session.untitled": "Untitled conversation",
@@ -229,6 +244,19 @@ loader.load({
       ".tbw-item[data-archived=true]{opacity:.55}",
       ".tbw-archivedToggle{border:0;border-radius:var(--dsw-radius-sm);background:0 0;width:100%;height:28px;padding:0 8px;color:var(--dsw-alias-label-tertiary);font-family:var(--dsw-font-family);font-size:12px;text-align:left;cursor:pointer;flex:none}",
       ".tbw-archivedToggle:hover{background:var(--dsw-alias-interactive-bg-hover)}",
+      ".tbw-rowActionDanger{color:var(--dsw-alias-state-error-primary)}",
+      ".tbw-rowActionDanger:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-state-error-primary)}",
+      ".tbw-dialogBackdrop{position:fixed;inset:0;z-index:1300;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.45);pointer-events:auto;-webkit-app-region:no-drag}",
+      ".tbw-dialog{width:min(360px,calc(100vw - 32px));background:var(--dsw-specific-input-major);border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);box-shadow:var(--dsw-elevation-prominent);padding:16px;display:flex;flex-direction:column;gap:10px;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family)}",
+      ".tbw-dialogTitle{margin:0;font-size:15px;line-height:22px;font-weight:600}",
+      ".tbw-dialogDesc{margin:0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary)}",
+      ".tbw-dialogError{font-size:12px;line-height:18px;color:var(--dsw-alias-state-error-primary)}",
+      ".tbw-dialogActions{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}",
+      ".tbw-dialogButton{border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:0 0;height:30px;padding:0 14px;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family);font-size:13px;cursor:pointer}",
+      ".tbw-dialogButton:hover{background:var(--dsw-alias-interactive-bg-hover)}",
+      ".tbw-dialogButton:disabled{opacity:.55;cursor:default}",
+      ".tbw-dialogButtonDanger{border-color:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-state-error-primary)}",
+      ".tbw-dialogButtonDanger:hover{background:var(--dsw-alias-interactive-bg-hover)}",
       ".tbw-plus{flex:none;justify-content:center;align-items:center;width:16px;height:16px;color:currentColor;display:inline-flex}",
       ".tbw-empty{color:var(--dsw-alias-label-tertiary);font-size:13px;line-height:20px;padding:8px}",
       ".tbw-error{pointer-events:auto;color:var(--dsw-alias-state-error-primary);font-size:13px;padding-left:4px}",
@@ -502,6 +530,7 @@ loader.load({
       pin: () => void;
       archive: () => void;
       unarchive: () => void;
+      onDelete?: () => void;
       t: Translate;
     }
 
@@ -517,6 +546,7 @@ loader.load({
       pin,
       archive,
       unarchive,
+      onDelete,
       t,
     }: SessionRowProps) {
       const access = useSessionAccess ?? (() => true);
@@ -555,6 +585,20 @@ loader.load({
               iconNode(archived ? IconUnarchiveOutline : IconArchiveOutline, 14),
             )
           : h("span", { className: "tbw-rowActionSpacer", "aria-hidden": true }),
+        archived && onDelete !== undefined
+          ? h(
+              "button",
+              {
+                type: "button",
+                className: "tbw-rowAction tbw-rowActionDanger",
+                "data-action": "delete",
+                "aria-label": t("action.delete"),
+                title: t("action.delete"),
+                onClick: onDelete,
+              },
+              iconNode(IconTrashOutline, 14),
+            )
+          : null,
         canPin
           ? h(
               "button",
@@ -568,7 +612,81 @@ loader.load({
               },
               iconNode(pinned ? IconPinFill : IconPinOutline, 14),
             )
-          : h("span", { className: "tbw-rowActionSpacer", "aria-hidden": true }),
+          : archived && onDelete !== undefined
+            ? null
+            : h("span", { className: "tbw-rowActionSpacer", "aria-hidden": true }),
+      );
+    }
+
+    interface DeleteDialogProps {
+      session: SessionSummary;
+      t: Translate;
+      deleting: boolean;
+      error: string | null;
+      dialogRef: { current: HTMLDivElement | null };
+      onCancel: () => void;
+      onConfirm: () => void;
+    }
+
+    /** Second-step confirmation for the destructive delete action. */
+    function DeleteDialog({ session, t, deleting, error, dialogRef, onCancel, onConfirm }: DeleteDialogProps) {
+      const cancelRef = React.useRef<HTMLButtonElement>(null);
+      React.useEffect(() => {
+        cancelRef.current?.focus();
+      }, []);
+      React.useEffect(() => {
+        const onKey = (event: KeyboardEvent) => {
+          if (event.key !== "Escape" || deleting) return;
+          event.preventDefault();
+          event.stopPropagation();
+          onCancel();
+        };
+        document.addEventListener("keydown", onKey, true);
+        return () => document.removeEventListener("keydown", onKey, true);
+      }, [deleting, onCancel]);
+      return reactDom.createPortal(
+        h(
+          "div",
+          {
+            className: "tbw-dialogBackdrop",
+            onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => {
+              if (event.target === event.currentTarget && !deleting) onCancel();
+            },
+          },
+          h(
+            "div",
+            {
+              className: "tbw-dialog",
+              role: "alertdialog",
+              "aria-modal": "true",
+              "aria-label": t("menu.deleteTitle"),
+              ref: dialogRef,
+            },
+            h("h3", { className: "tbw-dialogTitle" }, t("menu.deleteTitle")),
+            h("p", { className: "tbw-dialogDesc" }, t("menu.deleteDesc", { name: sessionTitle(session, t) })),
+            error === null ? null : h("div", { className: "tbw-dialogError", role: "alert" }, error),
+            h(
+              "div",
+              { className: "tbw-dialogActions" },
+              h(
+                "button",
+                { type: "button", className: "tbw-dialogButton", ref: cancelRef, disabled: deleting, onClick: onCancel },
+                t("menu.deleteCancel"),
+              ),
+              h(
+                "button",
+                {
+                  type: "button",
+                  className: "tbw-dialogButton tbw-dialogButtonDanger",
+                  disabled: deleting,
+                  onClick: onConfirm,
+                },
+                t("menu.deleteConfirm"),
+              ),
+            ),
+          ),
+        ),
+        document.body,
       );
     }
 
@@ -660,7 +778,7 @@ loader.load({
      * by the slot renderer; `openSession` / `newSession` come from this entry's
      * `inject` face.
      */
-    function WorkspaceChip({ useWorkspaces, useSessions, useSessionStatus, useSessionAccess, openSession, newSession, pinSession, unpinSession, archiveSession, unarchiveSession, t }: ChipProps) {
+    function WorkspaceChip({ useWorkspaces, useSessions, useSessionStatus, useSessionAccess, openSession, newSession, pinSession, unpinSession, archiveSession, unarchiveSession, deleteSession, t }: ChipProps) {
       const workspaceSnapshot = useWorkspaces((state) => state);
       const sessionSnapshot = useSessions((state) => state);
       const statuses = useSessionStatus((state) => state);
@@ -678,10 +796,15 @@ loader.load({
       const [menuLeft, setMenuLeft] = React.useState<number>(96);
       const [showArchived, setShowArchived] = React.useState<boolean>(false);
       const [error, setError] = React.useState<string | null>(null);
+      const [pendingDelete, setPendingDelete] = React.useState<SessionSummary | null>(null);
+      const [deleting, setDeleting] = React.useState<boolean>(false);
+      const [deleteError, setDeleteError] = React.useState<string | null>(null);
+      const [deletedIds, setDeletedIds] = React.useState<Set<string>>(() => new Set<string>());
       const rootRef = React.useRef<HTMLDivElement>(null);
       const menuRef = React.useRef<HTMLDivElement>(null);
       const subRef = React.useRef<HTMLDivElement>(null);
       const buttonRef = React.useRef<HTMLButtonElement>(null);
+      const dialogRef = React.useRef<HTMLDivElement>(null);
 
       const workspaces: WorkspaceItem[] =
         workspaceSnapshot !== undefined && workspaceSnapshot !== null && Array.isArray(workspaceSnapshot.items)
@@ -739,6 +862,7 @@ loader.load({
                 (session): session is SessionSummary =>
                   session !== undefined &&
                   session.origin !== "subagent" &&
+                  !deletedIds.has(session.id) &&
                   !(session.blank === true && session.id !== currentSessionId),
               );
 
@@ -852,6 +976,7 @@ loader.load({
           if (rootRef.current !== null && path.includes(rootRef.current)) return;
           if (menuRef.current !== null && path.includes(menuRef.current)) return;
           if (subRef.current !== null && path.includes(subRef.current)) return;
+          if (dialogRef.current !== null && path.includes(dialogRef.current)) return;
           setOpen(false);
         };
         // The panels sit above every in-page layer, so a dialog that opens
@@ -1080,17 +1205,55 @@ loader.load({
                       pin: () => {},
                       archive: () => {},
                       unarchive: () => act(() => unarchiveSession(session.id)),
+                      onDelete: () => {
+                        setDeleteError(null);
+                        setPendingDelete(session);
+                      },
                       t,
                     }),
                   )
                 : null,
             ), document.body)
           : null;
+      const confirmDelete = () => {
+        if (pendingDelete === null || deleting) return;
+        const target = pendingDelete;
+        setDeleting(true);
+        setDeleteError(null);
+        Promise.resolve(deleteSession(target.id))
+          .then(() => {
+            setDeletedIds((current) => {
+              const next = new Set(current);
+              next.add(target.id);
+              return next;
+            });
+            setPendingDelete(null);
+          })
+          .catch((reason) => setDeleteError(reason instanceof Error ? reason.message : String(reason)))
+          .finally(() => setDeleting(false));
+      };
+      const deleteDialogNode =
+        pendingDelete === null
+          ? null
+          : h(DeleteDialog, {
+              session: pendingDelete,
+              t,
+              deleting,
+              error: deleteError,
+              dialogRef,
+              onCancel: () => {
+                if (deleting) return;
+                setPendingDelete(null);
+                setDeleteError(null);
+              },
+              onConfirm: confirmDelete,
+            });
       return h(
         React.Fragment,
         null,
         chipNode,
         menuNode === null && subNode === null ? null : reactDom.createPortal(h(React.Fragment, null, menuNode, subNode), document.body),
+        deleteDialogNode,
       );
     }
 
@@ -1122,6 +1285,21 @@ loader.load({
               unpinSession: (sessionId: string) => ctx.workspaces.unpinSession(sessionId),
               archiveSession: (sessionId: string) => ctx.workspaces.archiveSession(sessionId),
               unarchiveSession: (sessionId: string) => ctx.workspaces.unarchiveSession(sessionId),
+              deleteSession: async (sessionId: string) => {
+                const response = await fetch(DELETE_API, {
+                  method: "POST",
+                  credentials: "same-origin",
+                  headers: { "content-type": "application/json", "x-dsh-titlebar-workspace": "1" },
+                  body: JSON.stringify({ sessionId }),
+                });
+                const payload = (await response.json().catch(() => undefined)) as
+                  | { ok?: boolean; error?: string }
+                  | undefined;
+                if (!response.ok || payload?.ok === false) {
+                  throw new Error(typeof payload?.error === "string" ? payload.error : `HTTP ${response.status}`);
+                }
+                return payload;
+              },
             }),
           },
           WorkspaceChip,

@@ -86,6 +86,7 @@ const exportsObject = definition.factory((name) => {
 const registrations = [];
 const calls = [];
 const actions = [];
+const deletes = [];
 const sessionActions = {
   pinSession: (sessionId) => {
     actions.push(`pin:${sessionId}`);
@@ -158,6 +159,11 @@ const zh = {
   "action.unpin": "取消置顶",
   "action.archive": "归档",
   "action.unarchive": "取消归档",
+  "action.delete": "删除",
+  "menu.deleteTitle": "删除已归档会话？",
+  "menu.deleteDesc": "「{name}」的会话日志将被永久删除，无法恢复。",
+  "menu.deleteConfirm": "永久删除",
+  "menu.deleteCancel": "取消",
   "menu.current": "当前工作区",
   "session.new": "新对话",
   "session.untitled": "未命名对话",
@@ -229,6 +235,10 @@ root.render(
       return Promise.resolve();
     },
     useSessionAccess: () => true,
+    deleteSession: (sessionId) => {
+      deletes.push(sessionId);
+      return Promise.resolve({ ok: true });
+    },
     ...sessionActions,
     t,
   }),
@@ -312,11 +322,43 @@ const dots = (row) => {
   const archivedRow = archivedMain.closest(".tbw-session");
   const unarchiveButton = archivedRow.querySelector('[data-action="unarchive"]');
   if (unarchiveButton === null) throw new Error("unarchive action missing");
-  // The empty pin slot keeps the unarchive icon in the archive column.
-  if (archivedRow.querySelector(".tbw-rowActionSpacer") === null) throw new Error("archived row misses the pin spacer");
+  // The delete button takes the pin column; no empty spacer is left behind.
+  if (archivedRow.querySelector(".tbw-rowActionSpacer") !== null) throw new Error("archived row should not keep a pin spacer");
   unarchiveButton.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
   await wait(20);
   if (actions.join(",") !== "pin:s1,archive:s5,unarchive:s13") throw new Error(`unarchive action: ${actions.join(",")}`);
+
+  // Delete: red button after unarchive, second confirmation, row disappears.
+  const archivedActions = [...archivedRow.querySelectorAll("[data-action]")].map((button) => button.getAttribute("data-action"));
+  if (archivedActions.join(",") !== "unarchive,delete") throw new Error(`archived actions: ${archivedActions.join(",")}`);
+  const deleteButton = archivedRow.querySelector('[data-action="delete"]');
+  if (deleteButton === null) throw new Error("delete action missing");
+  if (deleteButton.className.indexOf("tbw-rowActionDanger") < 0) throw new Error("delete action is not danger styled");
+  deleteButton.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  await wait(30);
+  let deleteDialog = window.document.querySelector('[role="alertdialog"]');
+  if (deleteDialog === null) throw new Error("delete dialog missing");
+  const cancelButton = [...deleteDialog.querySelectorAll("button")].find((button) => button.textContent === "取消");
+  if (cancelButton === undefined) throw new Error("cancel button missing");
+  cancelButton.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  await wait(30);
+  if (window.document.querySelector('[role="alertdialog"]') !== null) throw new Error("dialog did not close on cancel");
+  if (deletes.length !== 0) throw new Error(`delete ran after cancel: ${deletes.join(",")}`);
+
+  const deleteButton2 = rowByName("archived-session").querySelector('[data-action="delete"]');
+  deleteButton2.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  await wait(30);
+  deleteDialog = window.document.querySelector('[role="alertdialog"]');
+  if (deleteDialog === null) throw new Error("delete dialog did not reopen");
+  const confirmButton = [...deleteDialog.querySelectorAll("button")].find((button) => button.textContent === "永久删除");
+  if (confirmButton === undefined) throw new Error("confirm button missing");
+  confirmButton.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  await wait(40);
+  if (deletes.join(",") !== "s13") throw new Error(`delete: ${deletes.join(",")}`);
+  if (window.document.querySelector('[role="alertdialog"]') !== null) throw new Error("dialog stayed open after delete");
+  if ([...sessionsPane.querySelectorAll('[role="menuitem"]')].some((row) => row.textContent === "archived-session")) {
+    throw new Error("deleted archived row is still visible");
+  }
 
   // Hovering another workspace swaps the pane without navigating.
   workspaceRows[1].dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true, relatedTarget: window.document.body }));

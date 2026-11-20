@@ -143,6 +143,7 @@ root.render(
     archiveSession: async () => ({}),
     unarchiveSession: async () => ({}),
     useSessionAccess: () => true,
+    deleteSession: async () => ({}),
     t,
   }),
 );
