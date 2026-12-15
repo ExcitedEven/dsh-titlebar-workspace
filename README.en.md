@@ -28,9 +28,10 @@ dsh plugin --profile desktop add github:ExcitedEven/dsh-titlebar-workspace
 2. Hover (or focus) a workspace to expand its conversations on the right.
 3. Click a workspace to open its most relevant conversation: waiting first, then unread, then running, newest when tied; an empty workspace starts a new one.
 4. Click a conversation to open it. "New conversation" reuses an existing blank instead of piling up empties, and the list stays open so the result is visible.
-5. Each conversation row can be pinned/unpinned or archived; archived conversations can be restored from the "Archived" toggle at the bottom of the flyout.
-6. Conversations left behind after a workspace is removed appear under "Ungrouped" and can be opened the same way.
-7. Click outside, press `Esc`, or let a dialog open and the menu closes.
+5. Each conversation row can be pinned/unpinned, archived/unarchived, or deleted from its hover icons or right-click menu; deletion asks for confirmation and cannot be undone. Archived conversations can be expanded from the "Archived" toggle at the bottom of the flyout.
+6. Right-click a workspace row to delete the workspace: by default only the workspace is removed and the folder and conversations are kept (conversations move to "Ungrouped"); tick "Also permanently delete the N conversation(s) in this workspace" to delete them too.
+7. Conversations left behind after a workspace is removed appear under "Ungrouped" and can be opened the same way; the group stays visible even when it only contains archived conversations.
+8. Click outside, press `Esc`, or let a dialog open and the menu closes.
 
 ## Status
 
@@ -39,7 +40,7 @@ dsh plugin --profile desktop add github:ExcitedEven/dsh-titlebar-workspace
 - **Spinner**: a conversation is running.
 - The chip carries the most urgent state across all workspaces, so a warning in another project is visible (hover names the workspace); each workspace row shows its own aggregate, and every conversation row its own dot.
 - Blank conversations match the sidebar: only the current "New conversation" is listed; other blanks are hidden and never count toward a status or a click target.
-- Pinned conversations come first; archived conversations stay hidden.
+- Pinned conversations come first; archived conversations are hidden by default and can be expanded from the "Archived" toggle.
 - Subagent sessions stay hidden, matching the sidebar.
 
 ## Why the button is in the titlebar
@@ -54,6 +55,7 @@ The dropdown and flyout are mounted at the top of the page, so the right sidebar
 - `dsh >= 0.2.0` (`dsh.engines.dsh`).
 - Zero runtime dependencies; source in TypeScript (`src/`), `lib/` is the `npm run build` output (committed, so a `link:` install needs no build).
 - The control lives in the titlebar menu row, which moves it with the sidebar; there is no layout polling.
+- Deleting a conversation is permanent and cannot be undone; deleting a workspace leaves its folder and conversations untouched unless you tick the option to delete its conversations.
 - Restarting the app reloads the plugin; sessions and files stay on disk.
 
 ## Uninstall
@@ -65,10 +67,10 @@ Settings → Plugins → `dsh-titlebar-workspace` → disable or uninstall; the 
 | File               | Purpose                                                       |
 | ------------------ | ------------------------------------------------------------- |
 | `src/client.ts`    | Browser side: titlebar control, dropdown and flyout, dots, navigation |
-| `src/index.ts`     | Host side: just a Loader row; no services or tools             |
+| `src/index.ts`     | Host side: registers local routes for deleting conversations and workspaces, and performs cleanup through DSH's session-storage and workspace services |
 | `lib/`             | `tsc` build output (`client.js`, `index.js`)                   |
 | `cordis.patch.yml` | Bundle patch that inserts the entry                           |
-| `test/`            | jsdom test: placement, layout change, dots, blank sessions, click targets |
+| `test/`            | jsdom test: placement, layout change, dots, blank sessions, click targets, context menus, deletion |
 | `tools/`           | Preview generator (renders the README image)                  |
 | `assets/`          | README screenshot                                             |
 
@@ -80,6 +82,10 @@ npm run build     # src/ → lib/
 npm test
 npm run preview   # writes tools/titlebar-preview.html
 ```
+
+## Acknowledgements
+
+The deletion flow was informed by [`@michengai/dsh-archive-manager`](https://github.com/MichengAI/dsh-archive-manager) (Apache-2.0, MichengAI); the implementation is original.
 
 ## License
 
