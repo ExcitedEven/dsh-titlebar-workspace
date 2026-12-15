@@ -87,6 +87,7 @@ const registrations = [];
 const calls = [];
 const actions = [];
 const deletes = [];
+const workspaceDeletes = [];
 const sessionActions = {
   pinSession: (sessionId) => {
     actions.push(`pin:${sessionId}`);
@@ -164,6 +165,13 @@ const zh = {
   "menu.deleteDesc": "「{name}」的会话日志将被永久删除，无法恢复。",
   "menu.deleteConfirm": "永久删除",
   "menu.deleteCancel": "取消",
+  "menu.deleteWorkspace": "删除工作区…",
+  "menu.deleteWorkspaceTitle": "删除工作区？",
+  "menu.deleteWorkspaceDesc": "将把“{name}”从工作区列表中移除，文件夹不受影响。",
+  "menu.deleteWorkspaceSessions": "同时永久删除该工作区内的 {count} 个会话",
+  "menu.deleteWorkspaceHintKeep": "内部会话将保留，并显示在「未分组」下。",
+  "menu.deleteWorkspaceHintDelete": "该工作区内的会话将被永久删除，无法恢复。",
+  "menu.deleteWorkspaceConfirm": "删除工作区",
   "menu.current": "当前工作区",
   "session.new": "新对话",
   "session.untitled": "未命名对话",
@@ -237,6 +245,10 @@ root.render(
     useSessionAccess: () => true,
     deleteSession: (sessionId) => {
       deletes.push(sessionId);
+      return Promise.resolve({ ok: true });
+    },
+    deleteWorkspace: (workspaceId, deleteSessions) => {
+      workspaceDeletes.push([workspaceId, deleteSessions]);
       return Promise.resolve({ ok: true });
     },
     ...sessionActions,
@@ -454,6 +466,62 @@ const dots = (row) => {
   const menuRect = menu.getBoundingClientRect();
   const expected = Math.max(8, Math.round(menuRect.left - 300 - 2));
   if (sub.style.left !== expected + "px") throw new Error(`flyout should flip left: ${sub.style.left} != ${expected}px`);
+
+  // Right-click a workspace: delete it, optionally purging its conversations.
+  let wsRows = [...window.document.querySelectorAll(".tbw-menu [role=menuitem]")];
+  const w1Row = wsRows.find((row) => row.textContent.includes("working-project"));
+  if (w1Row === undefined) throw new Error("working-project row missing");
+  w1Row.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 100, clientY: 100 }));
+  await wait(30);
+  let ctxMenu = window.document.querySelector(".tbw-ctx");
+  if (ctxMenu === null) throw new Error("workspace context menu missing");
+  const ctxItem = ctxMenu.querySelector(".tbw-ctxItem");
+  if (ctxItem === null) throw new Error("workspace context menu item missing");
+  ctxItem.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  await wait(30);
+  let wsDialog = window.document.querySelector('[role="alertdialog"]');
+  if (wsDialog === null) throw new Error("workspace delete dialog missing");
+  let checkbox = wsDialog.querySelector('input[type="checkbox"]');
+  if (checkbox === null || checkbox.checked !== false) throw new Error("purge checkbox should default to unchecked");
+  const cancelWs = [...wsDialog.querySelectorAll("button")].find((button) => button.textContent === "取消");
+  if (cancelWs === undefined) throw new Error("workspace delete cancel missing");
+  cancelWs.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  await wait(20);
+  if (workspaceDeletes.length !== 0) throw new Error("workspace deleted after cancel");
+
+  w1Row.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 100, clientY: 100 }));
+  await wait(30);
+  window.document.querySelector(".tbw-ctx .tbw-ctxItem").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  await wait(30);
+  wsDialog = window.document.querySelector('[role="alertdialog"]');
+  const confirmWs = [...wsDialog.querySelectorAll("button")].find((button) => button.textContent === "删除工作区");
+  if (confirmWs === undefined) throw new Error("workspace delete confirm missing");
+  confirmWs.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  await wait(40);
+  if (JSON.stringify(workspaceDeletes) !== JSON.stringify([["w1", false]])) {
+    throw new Error(`workspace delete (keep): ${JSON.stringify(workspaceDeletes)}`);
+  }
+  if (window.document.querySelector('[role="alertdialog"]') !== null) throw new Error("workspace dialog stayed open");
+
+  const w2Row = [...window.document.querySelectorAll(".tbw-menu [role=menuitem]")].find((row) =>
+    row.textContent.includes("pending-project"),
+  );
+  if (w2Row === undefined) throw new Error("pending-project row missing after deleting w1");
+  w2Row.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 100, clientY: 100 }));
+  await wait(30);
+  window.document.querySelector(".tbw-ctx .tbw-ctxItem").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  await wait(30);
+  wsDialog = window.document.querySelector('[role="alertdialog"]');
+  checkbox = wsDialog.querySelector('input[type="checkbox"]');
+  checkbox.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  await wait(20);
+  if (checkbox.checked !== true) throw new Error("purge checkbox did not toggle");
+  const confirmWs2 = [...wsDialog.querySelectorAll("button")].find((button) => button.textContent === "删除工作区");
+  confirmWs2.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  await wait(40);
+  if (JSON.stringify(workspaceDeletes) !== JSON.stringify([["w1", false], ["w2", true]])) {
+    throw new Error(`workspace delete (purge): ${JSON.stringify(workspaceDeletes)}`);
+  }
 
   // A visible dialog closes the menu; the hidden one above never does.
   const dialog = window.document.createElement("div");

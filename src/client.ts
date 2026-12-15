@@ -79,6 +79,7 @@ interface ChipProps extends SessionActions {
   openSession: (sessionId: string) => void;
   newSession: (workspaceId: string) => void;
   deleteSession: (sessionId: string) => Promise<unknown>;
+  deleteWorkspace: (workspaceId: string, deleteSessions: boolean) => Promise<unknown>;
   t: Translate;
 }
 
@@ -91,6 +92,7 @@ interface SlotDeclaration {
     openSession: (sessionId: string) => void;
     newSession: (workspaceId: string) => void;
     deleteSession: (sessionId: string) => Promise<unknown>;
+    deleteWorkspace: (workspaceId: string, deleteSessions: boolean) => Promise<unknown>;
   };
 }
 
@@ -149,6 +151,7 @@ loader.load({
 
     const NS = "titlebar-workspace";
     const DELETE_API = "/dsh-titlebar-workspace/delete-archived";
+    const DELETE_WORKSPACE_API = "/dsh-titlebar-workspace/delete-workspace";
     const SLOT = "shell.overlay";
     const CELL_ID = "titlebar-workspace";
     const CSS_ID = "dsh-titlebar-workspace";
@@ -174,6 +177,13 @@ loader.load({
       "menu.deleteDesc": "「{name}」的会话日志将被永久删除，无法恢复。",
       "menu.deleteConfirm": "永久删除",
       "menu.deleteCancel": "取消",
+      "menu.deleteWorkspace": "删除工作区…",
+      "menu.deleteWorkspaceTitle": "删除工作区？",
+      "menu.deleteWorkspaceDesc": "将把“{name}”从工作区列表中移除，文件夹不受影响。",
+      "menu.deleteWorkspaceSessions": "同时永久删除该工作区内的 {count} 个会话",
+      "menu.deleteWorkspaceHintKeep": "内部会话将保留，并显示在「未分组」下。",
+      "menu.deleteWorkspaceHintDelete": "该工作区内的会话将被永久删除，无法恢复。",
+      "menu.deleteWorkspaceConfirm": "删除工作区",
       "menu.current": "当前工作区",
       "session.new": "新对话",
       "session.untitled": "未命名对话",
@@ -202,6 +212,13 @@ loader.load({
       "menu.deleteDesc": "The session log for \"{name}\" will be permanently deleted. This cannot be undone.",
       "menu.deleteConfirm": "Delete permanently",
       "menu.deleteCancel": "Cancel",
+      "menu.deleteWorkspace": "Delete workspace…",
+      "menu.deleteWorkspaceTitle": "Delete workspace?",
+      "menu.deleteWorkspaceDesc": "Remove “{name}” from the workspace list; the folder is not touched.",
+      "menu.deleteWorkspaceSessions": "Also permanently delete the {count} conversation(s) in this workspace",
+      "menu.deleteWorkspaceHintKeep": "Its conversations stay and appear under “Ungrouped”.",
+      "menu.deleteWorkspaceHintDelete": "The conversations in this workspace are permanently deleted and cannot be recovered.",
+      "menu.deleteWorkspaceConfirm": "Delete workspace",
       "menu.current": "Current workspace",
       "session.new": "New conversation",
       "session.untitled": "Untitled conversation",
@@ -257,6 +274,12 @@ loader.load({
       ".tbw-dialogButton:disabled{opacity:.55;cursor:default}",
       ".tbw-dialogButtonDanger{border-color:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-state-error-primary)}",
       ".tbw-dialogButtonDanger:hover{background:var(--dsw-alias-interactive-bg-hover)}",
+      ".tbw-ctx{position:fixed;z-index:1250;min-width:168px;background:var(--dsw-specific-input-major);border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);box-shadow:var(--dsw-elevation-prominent);padding:4px;pointer-events:auto;-webkit-app-region:no-drag;display:flex;flex-direction:column}",
+      ".tbw-ctxItem{border:0;border-radius:var(--dsw-radius-sm);background:0 0;height:32px;padding:0 10px;color:var(--dsw-alias-state-error-primary);font-family:var(--dsw-font-family);font-size:13px;text-align:left;cursor:pointer;display:flex;align-items:center;gap:8px}",
+      ".tbw-ctxItem:hover,.tbw-ctxItem:focus-visible{background:var(--dsw-alias-interactive-bg-hover);outline:none}",
+      ".tbw-checkRow{display:flex;align-items:flex-start;gap:8px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);cursor:pointer}",
+      ".tbw-checkRow input{margin:2px 0 0}",
+      ".tbw-dialogHint{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}",
       ".tbw-plus{flex:none;justify-content:center;align-items:center;width:16px;height:16px;color:currentColor;display:inline-flex}",
       ".tbw-empty{color:var(--dsw-alias-label-tertiary);font-size:13px;line-height:20px;padding:8px}",
       ".tbw-error{pointer-events:auto;color:var(--dsw-alias-state-error-primary);font-size:13px;padding-left:4px}",
@@ -690,6 +713,103 @@ loader.load({
       );
     }
 
+    interface DeleteWorkspaceDialogProps {
+      workspace: WorkspaceItem;
+      sessionCount: number;
+      checked: boolean;
+      onToggle: (checked: boolean) => void;
+      t: Translate;
+      deleting: boolean;
+      error: string | null;
+      dialogRef: { current: HTMLDivElement | null };
+      onCancel: () => void;
+      onConfirm: () => void;
+    }
+
+    /** Confirmation for removing a workspace, optionally deleting its conversations. */
+    function DeleteWorkspaceDialog({
+      workspace,
+      sessionCount,
+      checked,
+      onToggle,
+      t,
+      deleting,
+      error,
+      dialogRef,
+      onCancel,
+      onConfirm,
+    }: DeleteWorkspaceDialogProps) {
+      const cancelRef = React.useRef<HTMLButtonElement>(null);
+      React.useEffect(() => {
+        cancelRef.current?.focus();
+      }, []);
+      React.useEffect(() => {
+        const onKey = (event: KeyboardEvent) => {
+          if (event.key !== "Escape" || deleting) return;
+          event.preventDefault();
+          event.stopPropagation();
+          onCancel();
+        };
+        document.addEventListener("keydown", onKey, true);
+        return () => document.removeEventListener("keydown", onKey, true);
+      }, [deleting, onCancel]);
+      return reactDom.createPortal(
+        h(
+          "div",
+          {
+            className: "tbw-dialogBackdrop",
+            onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => {
+              if (event.target === event.currentTarget && !deleting) onCancel();
+            },
+          },
+          h(
+            "div",
+            {
+              className: "tbw-dialog",
+              role: "alertdialog",
+              "aria-modal": "true",
+              "aria-label": t("menu.deleteWorkspaceTitle"),
+              ref: dialogRef,
+            },
+            h("h3", { className: "tbw-dialogTitle" }, t("menu.deleteWorkspaceTitle")),
+            h("p", { className: "tbw-dialogDesc" }, t("menu.deleteWorkspaceDesc", { name: workspaceTitle(workspace, t) })),
+            h(
+              "label",
+              { className: "tbw-checkRow" },
+              h("input", {
+                type: "checkbox",
+                checked,
+                disabled: deleting,
+                onChange: (event: React.ChangeEvent<HTMLInputElement>) => onToggle(event.target.checked),
+              }),
+              h("span", null, t("menu.deleteWorkspaceSessions", { count: sessionCount })),
+            ),
+            h(
+              "div",
+              { className: "tbw-dialogHint" },
+              checked ? t("menu.deleteWorkspaceHintDelete") : t("menu.deleteWorkspaceHintKeep"),
+            ),
+            error === null ? null : h("div", { className: "tbw-dialogError", role: "alert" }, error),
+            h(
+              "div",
+              { className: "tbw-dialogActions" },
+              h(
+                "button",
+                { type: "button", className: "tbw-dialogButton", ref: cancelRef, disabled: deleting, onClick: onCancel },
+                t("menu.deleteCancel"),
+              ),
+              h(
+                "button",
+                { type: "button", className: "tbw-dialogButton tbw-dialogButtonDanger", disabled: deleting, onClick: onConfirm },
+                t("menu.deleteWorkspaceConfirm"),
+              ),
+            ),
+          ),
+        ),
+        document.body,
+      );
+    }
+
     /** The preload's titlebar menubar lives inside an open shadow root. */
     function titlebarBar(): HTMLElement | null {
       const host = document.querySelector<HTMLElement>("[data-windows-menu]");
@@ -778,7 +898,7 @@ loader.load({
      * by the slot renderer; `openSession` / `newSession` come from this entry's
      * `inject` face.
      */
-    function WorkspaceChip({ useWorkspaces, useSessions, useSessionStatus, useSessionAccess, openSession, newSession, pinSession, unpinSession, archiveSession, unarchiveSession, deleteSession, t }: ChipProps) {
+    function WorkspaceChip({ useWorkspaces, useSessions, useSessionStatus, useSessionAccess, openSession, newSession, pinSession, unpinSession, archiveSession, unarchiveSession, deleteSession, deleteWorkspace, t }: ChipProps) {
       const workspaceSnapshot = useWorkspaces((state) => state);
       const sessionSnapshot = useSessions((state) => state);
       const statuses = useSessionStatus((state) => state);
@@ -800,16 +920,24 @@ loader.load({
       const [deleting, setDeleting] = React.useState<boolean>(false);
       const [deleteError, setDeleteError] = React.useState<string | null>(null);
       const [deletedIds, setDeletedIds] = React.useState<Set<string>>(() => new Set<string>());
+      const [deletedWorkspaceIds, setDeletedWorkspaceIds] = React.useState<Set<string>>(() => new Set<string>());
+      const [menuContext, setMenuContext] = React.useState<{ workspaceId: string; x: number; y: number } | null>(null);
+      const [pendingWorkspaceDelete, setPendingWorkspaceDelete] = React.useState<WorkspaceItem | null>(null);
+      const [workspaceDeleteChecked, setWorkspaceDeleteChecked] = React.useState<boolean>(false);
+      const [deletingWorkspace, setDeletingWorkspace] = React.useState<boolean>(false);
+      const [workspaceDeleteError, setWorkspaceDeleteError] = React.useState<string | null>(null);
       const rootRef = React.useRef<HTMLDivElement>(null);
       const menuRef = React.useRef<HTMLDivElement>(null);
       const subRef = React.useRef<HTMLDivElement>(null);
       const buttonRef = React.useRef<HTMLButtonElement>(null);
       const dialogRef = React.useRef<HTMLDivElement>(null);
+      const ctxMenuRef = React.useRef<HTMLDivElement>(null);
 
       const workspaces: WorkspaceItem[] =
         workspaceSnapshot !== undefined && workspaceSnapshot !== null && Array.isArray(workspaceSnapshot.items)
           ? workspaceSnapshot.items
           : [];
+      const visibleWorkspaces: WorkspaceItem[] = workspaces.filter((item) => !deletedWorkspaceIds.has(item.workspaceId));
       const sessions: Record<string, SessionSummary> =
         sessionSnapshot !== undefined && sessionSnapshot !== null && sessionSnapshot.byId !== undefined
           ? sessionSnapshot.byId
@@ -831,11 +959,11 @@ loader.load({
       }
       const currentWorkspace = currentSessionId === null
         ? undefined
-        : workspaces.find((item) => Array.isArray(item.sessionIds) && item.sessionIds.includes(currentSessionId));
+        : visibleWorkspaces.find((item) => Array.isArray(item.sessionIds) && item.sessionIds.includes(currentSessionId));
       // Sessions no workspace claims still belong on the roster, like the
       // sidebar's "Ungrouped" section.
-      const ungrouped = ungroupedItem(workspaces, sessionIds, sessions, currentSessionId, pinnedSessionIds, archivedSessionIds, t);
-      const menuWorkspaces: WorkspaceItem[] = ungrouped === undefined ? workspaces : [...workspaces, ungrouped];
+      const ungrouped = ungroupedItem(visibleWorkspaces, sessionIds, sessions, currentSessionId, pinnedSessionIds, archivedSessionIds, t);
+      const menuWorkspaces: WorkspaceItem[] = ungrouped === undefined ? visibleWorkspaces : [...visibleWorkspaces, ungrouped];
       // The chip reports the whole roster's highest state, so a warning in another
       // workspace still reaches the window's titlebar.
       const global = globalState(menuWorkspaces, statuses, sessions, archivedSessionIds);
@@ -876,6 +1004,31 @@ loader.load({
       React.useEffect(() => {
         ensureStyles();
       }, []);
+
+      React.useEffect(() => {
+        if (!open) setMenuContext(null);
+      }, [open]);
+
+      React.useEffect(() => {
+        if (menuContext === null) return undefined;
+        const onPointerDown = (event: PointerEvent) => {
+          const path = event.composedPath();
+          if (ctxMenuRef.current !== null && path.includes(ctxMenuRef.current)) return;
+          setMenuContext(null);
+        };
+        const onKey = (event: KeyboardEvent) => {
+          if (event.key !== "Escape") return;
+          event.preventDefault();
+          event.stopPropagation();
+          setMenuContext(null);
+        };
+        document.addEventListener("pointerdown", onPointerDown, true);
+        document.addEventListener("keydown", onKey, true);
+        return () => {
+          document.removeEventListener("pointerdown", onPointerDown, true);
+          document.removeEventListener("keydown", onKey, true);
+        };
+      }, [menuContext]);
 
       // Pin/archive act in place: the flyout stays open so the list can update.
       const act = (action: () => Promise<unknown> | unknown) => {
@@ -977,6 +1130,7 @@ loader.load({
           if (menuRef.current !== null && path.includes(menuRef.current)) return;
           if (subRef.current !== null && path.includes(subRef.current)) return;
           if (dialogRef.current !== null && path.includes(dialogRef.current)) return;
+          if (ctxMenuRef.current !== null && path.includes(ctxMenuRef.current)) return;
           setOpen(false);
         };
         // The panels sit above every in-page layer, so a dialog that opens
@@ -1113,6 +1267,11 @@ loader.load({
                           if (target !== undefined) run(() => openSession(target.id));
                           else if (item.workspaceId !== UNGROUPED) run(() => newSession(item.workspaceId));
                         },
+                        onContextMenu: (event: React.MouseEvent<HTMLButtonElement>) => {
+                          if (item.workspaceId === UNGROUPED) return;
+                          event.preventDefault();
+                          setMenuContext({ workspaceId: item.workspaceId, x: event.clientX, y: event.clientY });
+                        },
                       },
                       rowState !== "idle"
                         ? h("span", { className: "tbw-dot", "aria-hidden": true }, h(StateDot, { state: rowState, size: dotSize(rowState) }))
@@ -1248,12 +1407,87 @@ loader.load({
               },
               onConfirm: confirmDelete,
             });
+      const ctxWorkspace =
+        menuContext === null ? undefined : menuWorkspaces.find((item) => item.workspaceId === menuContext.workspaceId);
+      const contextMenuNode =
+        menuContext === null || ctxWorkspace === undefined
+          ? null
+          : reactDom.createPortal(
+              h(
+                "div",
+                {
+                  className: "tbw-ctx",
+                  role: "menu",
+                  ref: ctxMenuRef,
+                  style: {
+                    left: Math.max(8, Math.min(menuContext.x, window.innerWidth - 180)) + "px",
+                    top: Math.max(8, Math.min(menuContext.y, window.innerHeight - 44)) + "px",
+                  },
+                },
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    role: "menuitem",
+                    className: "tbw-ctxItem",
+                    onClick: () => {
+                      setMenuContext(null);
+                      setWorkspaceDeleteError(null);
+                      setWorkspaceDeleteChecked(false);
+                      setPendingWorkspaceDelete(ctxWorkspace);
+                    },
+                  },
+                  iconNode(IconTrashOutline, 14),
+                  h("span", null, t("menu.deleteWorkspace")),
+                ),
+              ),
+              document.body,
+            );
+      const confirmWorkspaceDelete = () => {
+        if (pendingWorkspaceDelete === null || deletingWorkspace) return;
+        const target = pendingWorkspaceDelete;
+        setDeletingWorkspace(true);
+        setWorkspaceDeleteError(null);
+        Promise.resolve(deleteWorkspace(target.workspaceId, workspaceDeleteChecked))
+          .then(() => {
+            setDeletedWorkspaceIds((current) => {
+              const next = new Set(current);
+              next.add(target.workspaceId);
+              return next;
+            });
+            setPendingWorkspaceDelete(null);
+            setMenuContext(null);
+          })
+          .catch((reason) => setWorkspaceDeleteError(reason instanceof Error ? reason.message : String(reason)))
+          .finally(() => setDeletingWorkspace(false));
+      };
+      const workspaceDeleteDialogNode =
+        pendingWorkspaceDelete === null
+          ? null
+          : h(DeleteWorkspaceDialog, {
+              workspace: pendingWorkspaceDelete,
+              sessionCount: Array.isArray(pendingWorkspaceDelete.sessionIds) ? pendingWorkspaceDelete.sessionIds.length : 0,
+              checked: workspaceDeleteChecked,
+              onToggle: setWorkspaceDeleteChecked,
+              t,
+              deleting: deletingWorkspace,
+              error: workspaceDeleteError,
+              dialogRef,
+              onCancel: () => {
+                if (deletingWorkspace) return;
+                setPendingWorkspaceDelete(null);
+                setWorkspaceDeleteError(null);
+              },
+              onConfirm: confirmWorkspaceDelete,
+            });
       return h(
         React.Fragment,
         null,
         chipNode,
         menuNode === null && subNode === null ? null : reactDom.createPortal(h(React.Fragment, null, menuNode, subNode), document.body),
         deleteDialogNode,
+        contextMenuNode,
+        workspaceDeleteDialogNode,
       );
     }
 
@@ -1291,6 +1525,21 @@ loader.load({
                   credentials: "same-origin",
                   headers: { "content-type": "application/json", "x-dsh-titlebar-workspace": "1" },
                   body: JSON.stringify({ sessionId }),
+                });
+                const payload = (await response.json().catch(() => undefined)) as
+                  | { ok?: boolean; error?: string }
+                  | undefined;
+                if (!response.ok || payload?.ok === false) {
+                  throw new Error(typeof payload?.error === "string" ? payload.error : `HTTP ${response.status}`);
+                }
+                return payload;
+              },
+              deleteWorkspace: async (workspaceId: string, deleteSessions: boolean) => {
+                const response = await fetch(DELETE_WORKSPACE_API, {
+                  method: "POST",
+                  credentials: "same-origin",
+                  headers: { "content-type": "application/json", "x-dsh-titlebar-workspace": "1" },
+                  body: JSON.stringify({ workspaceId, deleteSessions }),
                 });
                 const payload = (await response.json().catch(() => undefined)) as
                   | { ok?: boolean; error?: string }

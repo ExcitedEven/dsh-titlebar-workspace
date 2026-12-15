@@ -37,6 +37,7 @@ interface HostContext {
 }
 
 const DELETE_PATH = "/dsh-titlebar-workspace/delete-archived";
+const DELETE_WORKSPACE_PATH = "/dsh-titlebar-workspace/delete-workspace";
 const MUTATION_HEADER = "x-dsh-titlebar-workspace";
 const MAX_BODY_BYTES = 64 * 1024;
 const SESSION_ID = /^session-[A-Za-z0-9-]+$/;
@@ -51,6 +52,21 @@ function dshHome(): string {
 
 function sessionsRoot(): string {
   return join(dshHome(), "sessions");
+}
+
+/** Session ids currently accounted by one workspace, from the registry entity or table record. */
+function workspaceSessionIds(registry: any, workspaceId: string): string[] {
+  try {
+    const entity = registry?.get?.(workspaceId);
+    const entityIds = entity?.sessionIds;
+    if (Array.isArray(entityIds)) return entityIds.filter((id: unknown): id is string => typeof id === "string");
+    const record = registry?.requireTable?.()?.get?.(workspaceId) ?? entity?.record;
+    const recordIds = record?.sessionIds;
+    if (Array.isArray(recordIds)) return recordIds.filter((id: unknown): id is string => typeof id === "string");
+  } catch {
+    // fall through to empty
+  }
+  return [];
 }
 
 /** Spill directory naming used by @deepseek-ai/dsh-spill-local. */
@@ -240,11 +256,20 @@ async function deleteSessionCore(
       }
     }
     const archived: unknown = state?.archivedSessionIds;
-    if (Array.isArray(archived) && archived.includes(sessionId)) {
+    const pinned: unknown = state?.pinnedSessionIds;
+    const nextArchived = Array.isArray(archived) ? archived.filter((id) => id !== sessionId) : undefined;
+    const nextPinned = Array.isArray(pinned) ? pinned.filter((id) => id !== sessionId) : undefined;
+    const archivedChanged = nextArchived !== undefined && nextArchived.length !== (archived as string[]).length;
+    const pinnedChanged = nextPinned !== undefined && nextPinned.length !== (pinned as string[]).length;
+    if (archivedChanged || pinnedChanged) {
       try {
-        await registry.setState?.({ ...state, archivedSessionIds: archived.filter((id) => id !== sessionId) });
+        await registry.setState?.({
+          ...state,
+          ...(nextArchived === undefined ? {} : { archivedSessionIds: nextArchived }),
+          ...(nextPinned === undefined ? {} : { pinnedSessionIds: nextPinned }),
+        });
       } catch (error) {
-        warn(ctx, `archived state cleanup failed for ${sessionId}`, error);
+        warn(ctx, `archived/pinned state cleanup failed for ${sessionId}`, error);
       }
     }
     for (const mapName of ["headers", "sessionPaths", "invalidSessionPaths"]) {
@@ -374,6 +399,57 @@ export function apply(ctx: HostContext): void {
           warn(ctx, `delete failed for ${sessionId}`, error);
           return sendJson(response, 500, { ok: false, error: error instanceof Error ? error.message : "delete failed" });
         }
+      },
+    });
+
+    register({
+      kind: "exact",
+      path: DELETE_WORKSPACE_PATH,
+      handler: async (request: RouteRequest, response: RouteResponse) => {
+        if (!isTrustedLocal(request)) return sendJson(response, 403, { ok: false, error: "forbidden" });
+        if (request.method !== "POST") return sendJson(response, 405, { ok: false, error: "method not allowed" });
+        const body = await readJsonBody(request);
+        const workspaceId = body?.workspaceId;
+        const deleteSessions = body?.deleteSessions === true;
+        if (typeof workspaceId !== "string" || workspaceId.trim() === "") {
+          return sendJson(response, 400, { ok: false, error: "invalid workspaceId" });
+        }
+        const registry = ctx.get("workspaceRegistry");
+        if (typeof registry?.get !== "function" || typeof registry?.delete !== "function") {
+          return sendJson(response, 501, { ok: false, error: "workspace registry is unavailable" });
+        }
+        if (registry.get(workspaceId) === undefined) {
+          return sendJson(response, 404, { ok: false, error: "workspace not found" });
+        }
+        const sessionIds = deleteSessions ? workspaceSessionIds(registry, workspaceId) : [];
+        const deletedSessionIds: string[] = [];
+        const failures: Array<{ sessionId: string; message: string }> = [];
+        for (const sessionId of sessionIds) {
+          try {
+            await deleteSessionCore(ctx, sessionId, new Set<string>());
+            deletedSessionIds.push(sessionId);
+          } catch (error) {
+            failures.push({ sessionId, message: error instanceof Error ? error.message : String(error) });
+          }
+        }
+        try {
+          await registry.delete(workspaceId);
+        } catch (error) {
+          warn(ctx, `workspace delete failed for ${workspaceId}`, error);
+          return sendJson(response, 500, {
+            ok: false,
+            error: error instanceof Error ? error.message : "workspace delete failed",
+            deletedSessionIds,
+            failures,
+          });
+        }
+        return sendJson(response, 200, {
+          ok: failures.length === 0,
+          workspaceDeleted: true,
+          deletedSessionIds,
+          failures,
+          ...(failures.length === 0 ? {} : { error: `${failures.length} conversation(s) could not be deleted` }),
+        });
       },
     });
 
