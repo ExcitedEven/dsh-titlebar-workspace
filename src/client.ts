@@ -150,7 +150,7 @@ loader.load({
     const StateDot = primitives.StateDot;
 
     const NS = "titlebar-workspace";
-    const DELETE_API = "/dsh-titlebar-workspace/delete-archived";
+    const DELETE_API = "/dsh-titlebar-workspace/delete-session";
     const DELETE_WORKSPACE_API = "/dsh-titlebar-workspace/delete-workspace";
     const SLOT = "shell.overlay";
     const CELL_ID = "titlebar-workspace";
@@ -173,7 +173,7 @@ loader.load({
       "action.archive": "归档",
       "action.unarchive": "取消归档",
       "action.delete": "删除",
-      "menu.deleteTitle": "删除已归档会话？",
+      "menu.deleteTitle": "删除会话？",
       "menu.deleteDesc": "「{name}」的会话日志将被永久删除，无法恢复。",
       "menu.deleteConfirm": "永久删除",
       "menu.deleteCancel": "取消",
@@ -208,7 +208,7 @@ loader.load({
       "action.archive": "Archive",
       "action.unarchive": "Unarchive",
       "action.delete": "Delete",
-      "menu.deleteTitle": "Delete archived conversation?",
+      "menu.deleteTitle": "Delete conversation?",
       "menu.deleteDesc": "The session log for \"{name}\" will be permanently deleted. This cannot be undone.",
       "menu.deleteConfirm": "Delete permanently",
       "menu.deleteCancel": "Cancel",
@@ -257,12 +257,12 @@ loader.load({
       ".tbw-session:hover .tbw-rowAction,.tbw-session:focus-within .tbw-rowAction{opacity:1}",
       ".tbw-rowAction:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}",
       ".tbw-rowAction:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px;opacity:1}",
+      ".tbw-rowActionDanger{color:var(--dsw-alias-state-error-primary)}",
+      ".tbw-rowActionDanger:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-state-error-primary)}",
       ".tbw-rowActionSpacer{flex:none;width:24px;height:24px;visibility:hidden}",
       ".tbw-item[data-archived=true]{opacity:.55}",
       ".tbw-archivedToggle{border:0;border-radius:var(--dsw-radius-sm);background:0 0;width:100%;height:28px;padding:0 8px;color:var(--dsw-alias-label-tertiary);font-family:var(--dsw-font-family);font-size:12px;text-align:left;cursor:pointer;flex:none}",
       ".tbw-archivedToggle:hover{background:var(--dsw-alias-interactive-bg-hover)}",
-      ".tbw-rowActionDanger{color:var(--dsw-alias-state-error-primary)}",
-      ".tbw-rowActionDanger:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-state-error-primary)}",
       ".tbw-dialogBackdrop{position:fixed;inset:0;z-index:1300;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.45);pointer-events:auto;-webkit-app-region:no-drag}",
       ".tbw-dialog{width:min(360px,calc(100vw - 32px));background:var(--dsw-specific-input-major);border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);box-shadow:var(--dsw-elevation-prominent);padding:16px;display:flex;flex-direction:column;gap:10px;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family)}",
       ".tbw-dialogTitle{margin:0;font-size:15px;line-height:22px;font-weight:600}",
@@ -275,7 +275,8 @@ loader.load({
       ".tbw-dialogButtonDanger{border-color:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-state-error-primary)}",
       ".tbw-dialogButtonDanger:hover{background:var(--dsw-alias-interactive-bg-hover)}",
       ".tbw-ctx{position:fixed;z-index:1250;min-width:168px;background:var(--dsw-specific-input-major);border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);box-shadow:var(--dsw-elevation-prominent);padding:4px;pointer-events:auto;-webkit-app-region:no-drag;display:flex;flex-direction:column}",
-      ".tbw-ctxItem{border:0;border-radius:var(--dsw-radius-sm);background:0 0;height:32px;padding:0 10px;color:var(--dsw-alias-state-error-primary);font-family:var(--dsw-font-family);font-size:13px;text-align:left;cursor:pointer;display:flex;align-items:center;gap:8px}",
+      ".tbw-ctxItem{border:0;border-radius:var(--dsw-radius-sm);background:0 0;height:32px;padding:0 10px;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family);font-size:13px;text-align:left;cursor:pointer;display:flex;align-items:center;gap:8px}",
+      ".tbw-ctxItemDanger{color:var(--dsw-alias-state-error-primary)}",
       ".tbw-ctxItem:hover,.tbw-ctxItem:focus-visible{background:var(--dsw-alias-interactive-bg-hover);outline:none}",
       ".tbw-checkRow{display:flex;align-items:flex-start;gap:8px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);cursor:pointer}",
       ".tbw-checkRow input{margin:2px 0 0}",
@@ -496,8 +497,6 @@ loader.load({
       sessionIds: string[],
       sessions: Record<string, SessionSummary>,
       currentSessionId: string | null,
-      pinned: Set<string>,
-      archived: Set<string>,
       t: Translate,
     ): WorkspaceItem | undefined {
       const grouped = new Set<string>();
@@ -510,7 +509,6 @@ loader.load({
         if (session === undefined) continue;
         if (session.origin === "subagent") continue;
         if (grouped.has(id)) continue;
-        if (archived.has(id) || session.archived === true) continue;
         if (session.blank === true && session.id !== currentSessionId) continue;
         stray.push(session);
       }
@@ -549,15 +547,16 @@ loader.load({
       pinned: boolean;
       archived: boolean;
       useSessionAccess?: (sessionId: string, action: string) => boolean;
-      open: () => void;
-      pin: () => void;
-      archive: () => void;
-      unarchive: () => void;
+      onOpen: () => void;
+      onPin: () => void;
+      onArchive: () => void;
+      onUnarchive: () => void;
       onDelete?: () => void;
+      onContextMenu: (event: React.MouseEvent<HTMLElement>) => void;
       t: Translate;
     }
 
-    /** One conversation row: open plus pin / archive actions. */
+    /** One conversation row: open on click, inline hover actions plus a right-click menu. */
     function SessionRow({
       session,
       state,
@@ -565,19 +564,21 @@ loader.load({
       pinned,
       archived,
       useSessionAccess,
-      open,
-      pin,
-      archive,
-      unarchive,
+      onOpen,
+      onPin,
+      onArchive,
+      onUnarchive,
       onDelete,
+      onContextMenu,
       t,
     }: SessionRowProps) {
       const access = useSessionAccess ?? (() => true);
       const canPin = !archived && access(session.id, pinned ? "workspace/unpinSession" : "workspace/pinSession");
       const canArchive = access(session.id, archived ? "workspace/unarchiveSession" : "workspace/archiveSession");
+      const spacer = () => h("span", { className: "tbw-rowActionSpacer", "aria-hidden": true });
       return h(
         "div",
-        { className: "tbw-session", "data-archived": archived || undefined },
+        { className: "tbw-session", "data-archived": archived || undefined, onContextMenu },
         h(
           "button",
           {
@@ -587,7 +588,7 @@ loader.load({
             "data-archived": archived || undefined,
             "aria-current": current ? "true" : undefined,
             title: [sessionTitle(session, t), statusLabel(state, t)].filter(Boolean).join("\n"),
-            onClick: open,
+            onClick: onOpen,
           },
           state !== "idle"
             ? h("span", { className: "tbw-dot", "aria-hidden": true }, h(StateDot, { state, size: dotSize(state) }))
@@ -603,11 +604,11 @@ loader.load({
                 "data-action": archived ? "unarchive" : "archive",
                 "aria-label": t(archived ? "action.unarchive" : "action.archive"),
                 title: t(archived ? "action.unarchive" : "action.archive"),
-                onClick: archived ? unarchive : archive,
+                onClick: archived ? onUnarchive : onArchive,
               },
               iconNode(archived ? IconUnarchiveOutline : IconArchiveOutline, 14),
             )
-          : h("span", { className: "tbw-rowActionSpacer", "aria-hidden": true }),
+          : spacer(),
         archived && onDelete !== undefined
           ? h(
               "button",
@@ -631,13 +632,96 @@ loader.load({
                 "data-action": "pin",
                 "aria-label": t(pinned ? "action.unpin" : "action.pin"),
                 title: t(pinned ? "action.unpin" : "action.pin"),
-                onClick: pin,
+                onClick: onPin,
               },
               iconNode(pinned ? IconPinFill : IconPinOutline, 14),
             )
           : archived && onDelete !== undefined
             ? null
-            : h("span", { className: "tbw-rowActionSpacer", "aria-hidden": true }),
+            : spacer(),
+      );
+    }
+
+    interface SessionContextMenuProps {
+      session: SessionSummary;
+      pinned: boolean;
+      archived: boolean;
+      useSessionAccess?: (sessionId: string, action: string) => boolean;
+      x: number;
+      y: number;
+      menuRef: { current: HTMLDivElement | null };
+      onPin: () => void;
+      onArchive: () => void;
+      onUnarchive: () => void;
+      onDelete: () => void;
+      t: Translate;
+    }
+
+    /** Right-click menu for one conversation row. */
+    function SessionContextMenu({
+      session,
+      pinned,
+      archived,
+      useSessionAccess,
+      x,
+      y,
+      menuRef,
+      onPin,
+      onArchive,
+      onUnarchive,
+      onDelete,
+      t,
+    }: SessionContextMenuProps) {
+      const access = useSessionAccess ?? (() => true);
+      const canPin = !archived && access(session.id, pinned ? "workspace/unpinSession" : "workspace/pinSession");
+      const canArchive = access(session.id, archived ? "workspace/unarchiveSession" : "workspace/archiveSession");
+      const item = (label: string, icon: React.ReactNode, onClick: () => void, danger: boolean, action: string) =>
+        h(
+          "button",
+          {
+            key: action,
+            type: "button",
+            role: "menuitem",
+            className: danger ? "tbw-ctxItem tbw-ctxItemDanger" : "tbw-ctxItem",
+            "data-action": action,
+            onClick,
+          },
+          icon,
+          h("span", null, label),
+        );
+      return reactDom.createPortal(
+        h(
+          "div",
+          {
+            className: "tbw-ctx",
+            role: "menu",
+            ref: menuRef,
+            style: {
+              left: Math.max(8, Math.min(x, window.innerWidth - 176)) + "px",
+              top: Math.max(8, Math.min(y, window.innerHeight - 120)) + "px",
+            },
+          },
+          canPin
+            ? item(
+                t(pinned ? "action.unpin" : "action.pin"),
+                iconNode(pinned ? IconPinFill : IconPinOutline, 14),
+                onPin,
+                false,
+                "pin",
+              )
+            : null,
+          canArchive
+            ? item(
+                t(archived ? "action.unarchive" : "action.archive"),
+                iconNode(archived ? IconUnarchiveOutline : IconArchiveOutline, 14),
+                archived ? onUnarchive : onArchive,
+                false,
+                archived ? "unarchive" : "archive",
+              )
+            : null,
+          item(t("action.delete"), iconNode(IconTrashOutline, 14), onDelete, true, "delete"),
+        ),
+        document.body,
       );
     }
 
@@ -921,7 +1005,11 @@ loader.load({
       const [deleteError, setDeleteError] = React.useState<string | null>(null);
       const [deletedIds, setDeletedIds] = React.useState<Set<string>>(() => new Set<string>());
       const [deletedWorkspaceIds, setDeletedWorkspaceIds] = React.useState<Set<string>>(() => new Set<string>());
-      const [menuContext, setMenuContext] = React.useState<{ workspaceId: string; x: number; y: number } | null>(null);
+      const [menuContext, setMenuContext] = React.useState<{
+        target: { kind: "workspace"; workspaceId: string } | { kind: "session"; sessionId: string };
+        x: number;
+        y: number;
+      } | null>(null);
       const [pendingWorkspaceDelete, setPendingWorkspaceDelete] = React.useState<WorkspaceItem | null>(null);
       const [workspaceDeleteChecked, setWorkspaceDeleteChecked] = React.useState<boolean>(false);
       const [deletingWorkspace, setDeletingWorkspace] = React.useState<boolean>(false);
@@ -962,7 +1050,7 @@ loader.load({
         : visibleWorkspaces.find((item) => Array.isArray(item.sessionIds) && item.sessionIds.includes(currentSessionId));
       // Sessions no workspace claims still belong on the roster, like the
       // sidebar's "Ungrouped" section.
-      const ungrouped = ungroupedItem(visibleWorkspaces, sessionIds, sessions, currentSessionId, pinnedSessionIds, archivedSessionIds, t);
+      const ungrouped = ungroupedItem(visibleWorkspaces, sessionIds, sessions, currentSessionId, t);
       const menuWorkspaces: WorkspaceItem[] = ungrouped === undefined ? visibleWorkspaces : [...visibleWorkspaces, ungrouped];
       // The chip reports the whole roster's highest state, so a warning in another
       // workspace still reaches the window's titlebar.
@@ -979,7 +1067,9 @@ loader.load({
       const activeSessions =
         activeWorkspace === undefined
           ? []
-          : visibleSessions(activeWorkspace, sessions, currentSessionId, pinnedSessionIds, archivedSessionIds);
+          : visibleSessions(activeWorkspace, sessions, currentSessionId, pinnedSessionIds, archivedSessionIds).filter(
+              (session) => !deletedIds.has(session.id),
+            );
       const archivedSessions: SessionSummary[] =
         activeWorkspace === undefined
           ? []
@@ -1008,6 +1098,10 @@ loader.load({
       React.useEffect(() => {
         if (!open) setMenuContext(null);
       }, [open]);
+
+      React.useEffect(() => {
+        setMenuContext(null);
+      }, [activeId, showArchived]);
 
       React.useEffect(() => {
         if (menuContext === null) return undefined;
@@ -1270,7 +1364,11 @@ loader.load({
                         onContextMenu: (event: React.MouseEvent<HTMLButtonElement>) => {
                           if (item.workspaceId === UNGROUPED) return;
                           event.preventDefault();
-                          setMenuContext({ workspaceId: item.workspaceId, x: event.clientX, y: event.clientY });
+                          setMenuContext({
+                            target: { kind: "workspace", workspaceId: item.workspaceId },
+                            x: event.clientX,
+                            y: event.clientY,
+                          });
                         },
                       },
                       rowState !== "idle"
@@ -1329,13 +1427,22 @@ loader.load({
                       pinned: pinnedSessionIds.has(session.id),
                       archived: false,
                       useSessionAccess,
-                      open: () => run(() => openSession(session.id)),
-                      pin: () =>
+                      onOpen: () => run(() => openSession(session.id)),
+                      onPin: () =>
                         act(() =>
                           pinnedSessionIds.has(session.id) ? unpinSession(session.id) : pinSession(session.id),
                         ),
-                      archive: () => act(() => archiveSession(session.id)),
-                      unarchive: () => act(() => unarchiveSession(session.id)),
+                      onArchive: () => act(() => archiveSession(session.id)),
+                      onUnarchive: () => act(() => unarchiveSession(session.id)),
+                      onContextMenu: (event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setMenuContext({
+                          target: { kind: "session", sessionId: session.id },
+                          x: event.clientX,
+                          y: event.clientY,
+                        });
+                      },
                       t,
                     }),
                   ),
@@ -1360,13 +1467,22 @@ loader.load({
                       pinned: false,
                       archived: true,
                       useSessionAccess,
-                      open: () => run(() => openSession(session.id)),
-                      pin: () => {},
-                      archive: () => {},
-                      unarchive: () => act(() => unarchiveSession(session.id)),
+                      onOpen: () => run(() => openSession(session.id)),
+                      onPin: () => {},
+                      onArchive: () => {},
+                      onUnarchive: () => act(() => unarchiveSession(session.id)),
                       onDelete: () => {
                         setDeleteError(null);
                         setPendingDelete(session);
+                      },
+                      onContextMenu: (event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setMenuContext({
+                          target: { kind: "session", sessionId: session.id },
+                          x: event.clientX,
+                          y: event.clientY,
+                        });
                       },
                       t,
                     }),
@@ -1407,42 +1523,78 @@ loader.load({
               },
               onConfirm: confirmDelete,
             });
+      const ctxTarget = menuContext?.target;
       const ctxWorkspace =
-        menuContext === null ? undefined : menuWorkspaces.find((item) => item.workspaceId === menuContext.workspaceId);
+        ctxTarget?.kind === "workspace"
+          ? menuWorkspaces.find((item) => item.workspaceId === ctxTarget.workspaceId)
+          : undefined;
+      const ctxSession = ctxTarget?.kind === "session" ? sessions[ctxTarget.sessionId] : undefined;
       const contextMenuNode =
-        menuContext === null || ctxWorkspace === undefined
+        menuContext === null || (ctxWorkspace === undefined && ctxSession === undefined)
           ? null
-          : reactDom.createPortal(
-              h(
-                "div",
-                {
-                  className: "tbw-ctx",
-                  role: "menu",
-                  ref: ctxMenuRef,
-                  style: {
-                    left: Math.max(8, Math.min(menuContext.x, window.innerWidth - 180)) + "px",
-                    top: Math.max(8, Math.min(menuContext.y, window.innerHeight - 44)) + "px",
-                  },
-                },
+          : ctxWorkspace !== undefined
+            ? reactDom.createPortal(
                 h(
-                  "button",
+                  "div",
                   {
-                    type: "button",
-                    role: "menuitem",
-                    className: "tbw-ctxItem",
-                    onClick: () => {
-                      setMenuContext(null);
-                      setWorkspaceDeleteError(null);
-                      setWorkspaceDeleteChecked(false);
-                      setPendingWorkspaceDelete(ctxWorkspace);
+                    className: "tbw-ctx",
+                    role: "menu",
+                    ref: ctxMenuRef,
+                    style: {
+                      left: Math.max(8, Math.min(menuContext.x, window.innerWidth - 180)) + "px",
+                      top: Math.max(8, Math.min(menuContext.y, window.innerHeight - 44)) + "px",
                     },
                   },
-                  iconNode(IconTrashOutline, 14),
-                  h("span", null, t("menu.deleteWorkspace")),
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      role: "menuitem",
+                      className: "tbw-ctxItem tbw-ctxItemDanger",
+                      onClick: () => {
+                        setMenuContext(null);
+                        setWorkspaceDeleteError(null);
+                        setWorkspaceDeleteChecked(false);
+                        setPendingWorkspaceDelete(ctxWorkspace);
+                      },
+                    },
+                    iconNode(IconTrashOutline, 14),
+                    h("span", null, t("menu.deleteWorkspace")),
+                  ),
                 ),
-              ),
-              document.body,
-            );
+                document.body,
+              )
+            : ctxSession !== undefined
+              ? h(SessionContextMenu, {
+                  session: ctxSession,
+                  pinned: pinnedSessionIds.has(ctxSession.id),
+                  archived: archivedSessionIds.has(ctxSession.id) || ctxSession.archived === true,
+                  useSessionAccess,
+                  x: menuContext.x,
+                  y: menuContext.y,
+                  menuRef: ctxMenuRef,
+                  onPin: () => {
+                    setMenuContext(null);
+                    act(() =>
+                      pinnedSessionIds.has(ctxSession.id) ? unpinSession(ctxSession.id) : pinSession(ctxSession.id),
+                    );
+                  },
+                  onArchive: () => {
+                    setMenuContext(null);
+                    act(() => archiveSession(ctxSession.id));
+                  },
+                  onUnarchive: () => {
+                    setMenuContext(null);
+                    act(() => unarchiveSession(ctxSession.id));
+                  },
+                  onDelete: () => {
+                    setMenuContext(null);
+                    setDeleteError(null);
+                    setPendingDelete(ctxSession);
+                  },
+                  t,
+                })
+              : null;
       const confirmWorkspaceDelete = () => {
         if (pendingWorkspaceDelete === null || deletingWorkspace) return;
         const target = pendingWorkspaceDelete;

@@ -303,23 +303,43 @@ const dots = (row) => {
   if (sessionRows.map(dots).join(",") !== "idle,idle,done,ongoing") throw new Error(`session dots: ${sessionRows.map(dots).join(",")}`);
   if (sessionRows.some((row) => row.textContent === "subagent-in-workspace")) throw new Error("subagent leaked into the flyout");
 
-  // Pin / archive act in place; archived conversations can be restored.
+  const rowByNameInitial = (name) => {
+    const main = [...sessionsPane.querySelectorAll('[role="menuitem"]')].find((row) => row.textContent === name);
+    return main === undefined ? null : main.closest(".tbw-session");
+  };
+
+  // No extra pinned marker: the inline pin button's filled icon shows the state.
+  if (rowByNameInitial("old-session") === null) throw new Error("pinned row missing");
+  if (sessionsPane.querySelector('[data-pin]') !== null) throw new Error("extra pinned marker should be gone");
+  if (rowByNameInitial("done-session").querySelector('.tbw-rowAction[data-action="pin"]') === null) throw new Error("inline pin button missing");
+  if (rowByNameInitial("done-session").querySelector('.tbw-rowAction[data-action="archive"]') === null) throw new Error("inline archive button missing");
+  if (rowByNameInitial("old-session").querySelector('.tbw-rowAction[data-action="pin"]') === null) throw new Error("pinned row inline pin button missing");
+
+  // Right-click menu carries pin / archive / delete.
   const rowByName = (name) => {
     const main = [...sessionsPane.querySelectorAll('[role="menuitem"]')].find((row) => row.textContent === name);
     return main === undefined ? null : main.closest(".tbw-session");
   };
-  const pinButton = rowByName("done-session") === null ? null : rowByName("done-session").querySelector('[data-action="pin"]');
-  if (pinButton === null) throw new Error("pin action missing");
-  pinButton.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  const openSessionMenu = async (name) => {
+    const row = rowByName(name);
+    if (row === null) throw new Error(`session row missing: ${name}`);
+    row.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 120, clientY: 120 }));
+    await wait(25);
+    const menu = window.document.querySelector(".tbw-ctx");
+    if (menu === null) throw new Error(`session context menu missing for ${name}`);
+    return menu;
+  };
+  const menuItem = (menu, action) => menu.querySelector(`[data-action="${action}"]`);
+
+  let sessionMenu = await openSessionMenu("done-session");
+  if (menuItem(sessionMenu, "pin") === null || menuItem(sessionMenu, "archive") === null) throw new Error("pin/archive items missing");
+  if (menuItem(sessionMenu, "delete") === null) throw new Error("delete item missing on a non-archived session");
+  menuItem(sessionMenu, "pin").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
   await wait(20);
   if (actions.join(",") !== "pin:s1") throw new Error(`pin action: ${actions.join(",")}`);
 
-  const archiveButton =
-    rowByName("another-running-session") === null
-      ? null
-      : rowByName("another-running-session").querySelector('[data-action="archive"]');
-  if (archiveButton === null) throw new Error("archive action missing");
-  archiveButton.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  sessionMenu = await openSessionMenu("another-running-session");
+  menuItem(sessionMenu, "archive").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
   await wait(20);
   if (actions.join(",") !== "pin:s1,archive:s5") throw new Error(`archive action: ${actions.join(",")}`);
 
@@ -332,21 +352,25 @@ const dots = (row) => {
   );
   if (archivedMain === undefined) throw new Error("archived row missing after toggle");
   const archivedRow = archivedMain.closest(".tbw-session");
-  const unarchiveButton = archivedRow.querySelector('[data-action="unarchive"]');
-  if (unarchiveButton === null) throw new Error("unarchive action missing");
-  // The delete button takes the pin column; no empty spacer is left behind.
+  const inlineUnarchive = archivedRow.querySelector('.tbw-rowAction[data-action="unarchive"]');
+  const inlineDelete = archivedRow.querySelector('.tbw-rowAction[data-action="delete"]');
+  if (inlineUnarchive === null || inlineDelete === null) throw new Error("archived inline actions missing");
+  if (inlineDelete.className.indexOf("tbw-rowActionDanger") < 0) throw new Error("inline delete is not danger styled");
+  if (archivedRow.querySelector('.tbw-rowAction[data-action="pin"]') !== null) throw new Error("archived row should not offer pin");
   if (archivedRow.querySelector(".tbw-rowActionSpacer") !== null) throw new Error("archived row should not keep a pin spacer");
-  unarchiveButton.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+
+  sessionMenu = await openSessionMenu("archived-session");
+  if (menuItem(sessionMenu, "pin") !== null) throw new Error("archived session offers pin");
+  if (menuItem(sessionMenu, "unarchive") === null || menuItem(sessionMenu, "delete") === null) {
+    throw new Error("archived menu items missing");
+  }
+  if (menuItem(sessionMenu, "delete").className.indexOf("tbw-ctxItemDanger") < 0) throw new Error("delete item is not danger styled");
+  menuItem(sessionMenu, "unarchive").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
   await wait(20);
   if (actions.join(",") !== "pin:s1,archive:s5,unarchive:s13") throw new Error(`unarchive action: ${actions.join(",")}`);
 
-  // Delete: red button after unarchive, second confirmation, row disappears.
-  const archivedActions = [...archivedRow.querySelectorAll("[data-action]")].map((button) => button.getAttribute("data-action"));
-  if (archivedActions.join(",") !== "unarchive,delete") throw new Error(`archived actions: ${archivedActions.join(",")}`);
-  const deleteButton = archivedRow.querySelector('[data-action="delete"]');
-  if (deleteButton === null) throw new Error("delete action missing");
-  if (deleteButton.className.indexOf("tbw-rowActionDanger") < 0) throw new Error("delete action is not danger styled");
-  deleteButton.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  // Delete: the inline icon opens the confirmation; cancel does nothing.
+  inlineDelete.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
   await wait(30);
   let deleteDialog = window.document.querySelector('[role="alertdialog"]');
   if (deleteDialog === null) throw new Error("delete dialog missing");
@@ -357,8 +381,8 @@ const dots = (row) => {
   if (window.document.querySelector('[role="alertdialog"]') !== null) throw new Error("dialog did not close on cancel");
   if (deletes.length !== 0) throw new Error(`delete ran after cancel: ${deletes.join(",")}`);
 
-  const deleteButton2 = rowByName("archived-session").querySelector('[data-action="delete"]');
-  deleteButton2.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  sessionMenu = await openSessionMenu("archived-session");
+  menuItem(sessionMenu, "delete").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
   await wait(30);
   deleteDialog = window.document.querySelector('[role="alertdialog"]');
   if (deleteDialog === null) throw new Error("delete dialog did not reopen");
@@ -370,6 +394,23 @@ const dots = (row) => {
   if (window.document.querySelector('[role="alertdialog"]') !== null) throw new Error("dialog stayed open after delete");
   if ([...sessionsPane.querySelectorAll('[role="menuitem"]')].some((row) => row.textContent === "archived-session")) {
     throw new Error("deleted archived row is still visible");
+  }
+
+  // Right-click delete also works on a regular (non-archived) conversation.
+  sessionMenu = await openSessionMenu("done-session");
+  const doneDelete = menuItem(sessionMenu, "delete");
+  if (doneDelete === null) throw new Error("delete item missing on a regular session");
+  doneDelete.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  await wait(30);
+  deleteDialog = window.document.querySelector('[role="alertdialog"]');
+  if (deleteDialog === null) throw new Error("regular delete dialog missing");
+  const confirmRegular = [...deleteDialog.querySelectorAll("button")].find((button) => button.textContent === "永久删除");
+  if (confirmRegular === undefined) throw new Error("regular confirm button missing");
+  confirmRegular.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  await wait(40);
+  if (deletes.join(",") !== "s13,s1") throw new Error(`regular delete: ${deletes.join(",")}`);
+  if ([...sessionsPane.querySelectorAll('[role="menuitem"]')].some((row) => row.textContent === "done-session")) {
+    throw new Error("deleted regular row is still visible");
   }
 
   // Hovering another workspace swaps the pane without navigating.
@@ -531,6 +572,48 @@ const dots = (row) => {
   window.document.body.append(dialog);
   await wait(40);
   if (window.document.querySelector(".tbw-menu") !== null) throw new Error("visible dialog did not close the menu");
+  dialog.remove();
+
+  // Archived-only ungrouped sessions still keep the "未分组" bucket visible.
+  root.unmount();
+  await wait(40);
+  const container2 = window.document.createElement("div");
+  window.document.body.append(container2);
+  const root2 = createRoot(container2);
+  const archivedOnlyWorkspaces = { phase: "ready", archivedSessionIds: ["session-only-archived"], pinnedSessionIds: [], items: [] };
+  const archivedOnlySessions = {
+    ids: ["session-only-archived"],
+    byId: { "session-only-archived": { id: "session-only-archived", title: "archived-only", updatedAt: 100, retainedBy: {} } },
+  };
+  root2.render(
+    React.createElement(component, {
+      useWorkspaces: (selector) => selector(archivedOnlyWorkspaces),
+      useSessions: (selector) => selector(archivedOnlySessions),
+      useSessionStatus: (selector) => selector(new Map()),
+      openSession: async () => {},
+      newSession: async () => {},
+      useSessionAccess: () => true,
+      deleteSession: async () => ({}),
+      deleteWorkspace: async () => ({}),
+      ...sessionActions,
+      t,
+    }),
+  );
+  await wait(90);
+  const chip2 = shadow.querySelector(".tbw-button");
+  if (chip2 === null) throw new Error("second chip missing");
+  chip2.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  await wait(40);
+  const ungroupedRows2 = [...window.document.querySelectorAll('.tbw-menu [role="menuitem"]')].filter(
+    (row) => row.textContent === "未分组",
+  );
+  if (ungroupedRows2.length !== 1) throw new Error("archived-only ungrouped bucket missing");
+  ungroupedRows2[0].dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true, relatedTarget: window.document.body }));
+  await wait(40);
+  const sub2 = window.document.querySelector(".tbw-sub");
+  if (sub2 === null) throw new Error("archived-only flyout missing");
+  const toggle2 = sub2.querySelector(".tbw-archivedToggle");
+  if (toggle2 === null || !toggle2.textContent.includes("已归档")) throw new Error("archived-only toggle missing");
 
   console.log("chip label:", chip.textContent, "dot:", dots(chip));
   console.log("workspace dots:", rowStates.join(","));

@@ -36,7 +36,7 @@ interface HostContext {
   logger?: { warn(...args: unknown[]): void };
 }
 
-const DELETE_PATH = "/dsh-titlebar-workspace/delete-archived";
+const DELETE_PATH = "/dsh-titlebar-workspace/delete-session";
 const DELETE_WORKSPACE_PATH = "/dsh-titlebar-workspace/delete-workspace";
 const MUTATION_HEADER = "x-dsh-titlebar-workspace";
 const MAX_BODY_BYTES = 64 * 1024;
@@ -386,12 +386,6 @@ export function apply(ctx: HostContext): void {
         }
         const caps = capability(ctx);
         if (!caps.ok) return sendJson(response, 501, { ok: false, error: caps.reason });
-        const registry = ctx.get("workspaceRegistry");
-        const state = registry?.requireState?.();
-        const archived: unknown = state?.archivedSessionIds;
-        if (!Array.isArray(archived) || !archived.includes(sessionId)) {
-          return sendJson(response, 409, { ok: false, error: "session is not archived" });
-        }
         try {
           await deleteSessionCore(ctx, sessionId, new Set<string>());
           return sendJson(response, 200, { ok: true, deletedSessionIds: [sessionId] });
